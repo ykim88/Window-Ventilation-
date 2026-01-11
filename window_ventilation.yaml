@@ -1,0 +1,97 @@
+blueprint:
+  name: Window Ventilation
+  description: Notifica quando ventilare considerando umidità assoluta, shock termico e condizioni meteo (pioggia/neve).
+  domain: automation
+  input:
+    internal_temp_sensor:
+      name: Sensore Temperatura Interna
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    internal_abs_humidity:
+      name: Sensore Umidità Assoluta Interna (g/m³)
+      selector:
+        entity:
+          domain: sensor
+    internal_rel_humidity:
+      name: Sensore Umidità Relativa Interna (%)
+      selector:
+        entity:
+          domain: sensor
+          device_class: humidity
+    external_temp_sensor:
+      name: Sensore Temperatura Esterna
+      selector:
+        entity:
+          domain: sensor
+          device_class: temperature
+    external_abs_humidity:
+      name: Sensore Umidità Assoluta Esterna (g/m³)
+      selector:
+        entity:
+          domain: sensor
+    weather_entity:
+      name: Entità Meteo
+      selector:
+        entity:
+          domain: weather
+    room_volume:
+      name: Volume della Stanza (m³)
+      default: 50
+      selector:
+        number:
+          min: 1
+          max: 1000
+    air_flow_rate:
+      name: Portata d'Aria (m³/h)
+      default: 150
+      selector:
+        number:
+          min: 10
+          max: 1000
+    humidity_threshold:
+      name: Soglia Umidità Relativa (%)
+      default: 60
+      selector:
+        number:
+          min: 30
+          max: 80
+
+trigger:
+  - platform: state
+    entity_id: !input internal_rel_humidity
+
+condition:
+  - condition: template
+    value_template: >
+      {% set current_weather = states(!input weather_entity) %}
+      {{ current_weather not in ['rainy', 'snowy', 'snowy-rainy', 'lightning', 'lightning-rainy', 'pouring'] }}
+
+  - condition: template
+    value_template: "{{ states(!input internal_rel_humidity) | float > (!input humidity_threshold) | float }}"
+  
+  - condition: template
+    value_template: "{{ states(!input internal_abs_humidity) | float > states(!input external_abs_humidity) | float }}"
+
+action:
+  - variables:
+      vol: !input room_volume
+      flow: !input air_flow_rate
+      temp_in: "{{ states(!input internal_temp_sensor) | float }}"
+      temp_out: "{{ states(!input external_temp_sensor) | float }}"
+      delta_temp: "{{ (temp_in - temp_out) | abs }}"
+      #Ridurre il tempo se lo sbalzo è forte
+      floor: 0.4
+      thermal_delta_sensitivity_range: 45
+      thermal_factor: "{{ [floor, (1 - (delta_temp / thermal_delta_sensitivity_range))] | max }}"
+      base_time: "{{ (vol / flow) * 60 }}"
+      ventilation_efficiency_coefficient: 1.5
+      vent_time: "{{ (base_time * thermal_factor * ventilation_efficiency_coefficient) | round(0) }}"
+
+  - service: notify.notify
+    data:
+      title: "🌬️ Ventilazione Consigliata"
+      message: >
+        L'umidità interna è al {{ states(!input internal_rel_humidity) }}%. 
+        Tempo di ventilazione consigliato: {{ vent_time }} minuti.
